@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="treinai-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2962ff" />
+      <stop offset="100%" stop-color="#1a47cc" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#treinai-bg)" />
+  <!-- Stylized T -->
+  <path
+    d="M17 20C17 18.8954 17.8954 18 19 18H45C46.1046 18 47 18.8954 47 20V22.5C47 23.6046 46.1046 24.5 45 24.5H35.5V46C35.5 47.1046 34.6046 48 33.5 48H30.5C29.3954 48 28.5 47.1046 28.5 46V24.5H19C17.8954 24.5 17 23.6046 17 22.5V20Z"
+    fill="#ffffff"
+  />
+  <!-- AI Sparkle -->
+  <path
+    d="M47 32L48.6 36.4L53 38L48.6 39.6L47 44L45.4 39.6L41 38L45.4 36.4L47 32Z"
+    fill="#93c5fd"
+  />
+</svg>
