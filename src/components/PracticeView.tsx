@@ -245,29 +245,31 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   return (
     <div className="h-full overflow-y-auto px-8 pb-8 pt-2 select-text">
-      <div className={mode === 'ai' ? 'max-w-6xl flex flex-col lg:flex-row gap-6 items-start' : 'max-w-3xl space-y-5'}>
-        <div className={mode === 'ai' ? 'flex-1 min-w-0 w-full max-w-3xl space-y-5' : 'space-y-5'}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-lg font-semibold text-[var(--text-primary)]">
-                {mode === 'database'
-                  ? 'Treinar questões (Banco de Dados)'
-                  : 'Treinar questões (Geradas por IA)'}
-              </h1>
-              <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                {mode === 'database'
-                  ? 'Apenas questões reais das provas adicionadas no Banco de Dados.'
-                  : 'Gere simulados inéditos com 5 alternativas sobre qualquer assunto.'}
-              </p>
-            </div>
-
-            {activeQuestions.length > 0 && (
-              <div className="text-xs px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-                Acertos: <strong className="text-[var(--text-primary)]">{stats.correct}</strong> /{' '}
-                {stats.answered}
-              </div>
-            )}
+      <div className={mode === 'ai' ? 'max-w-6xl space-y-5' : 'max-w-3xl space-y-5'}>
+        <div className="flex flex-wrap items-center justify-between gap-3 max-w-3xl">
+          <div>
+            <h1 className="text-lg font-semibold text-[var(--text-primary)]">
+              {mode === 'database'
+                ? 'Treinar questões (Banco de Dados)'
+                : 'Treinar questões (Geradas por IA)'}
+            </h1>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              {mode === 'database'
+                ? 'Apenas questões reais das provas adicionadas no Banco de Dados.'
+                : 'Gere simulados inéditos com 5 alternativas sobre qualquer assunto.'}
+            </p>
           </div>
+
+          {activeQuestions.length > 0 && (
+            <div className="text-xs px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+              Acertos: <strong className="text-[var(--text-primary)]">{stats.correct}</strong> /{' '}
+              {stats.answered}
+            </div>
+          )}
+        </div>
+
+        <div className={mode === 'ai' ? 'flex flex-col lg:flex-row gap-6 items-start' : 'space-y-5'}>
+          <div className={mode === 'ai' ? 'flex-1 min-w-0 w-full max-w-3xl space-y-5' : 'space-y-5'}>
 
         {/* Filter bar for DB mode */}
         {mode === 'database' && exams.length > 0 && (
@@ -731,6 +733,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             )}
           </aside>
         )}
+        </div>
       </div>
     </div>
   );
