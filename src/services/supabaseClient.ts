@@ -1,5 +1,13 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
-import { Conversation, ExamDocument, PomodoroSettings, Question, StudyStats, ThemeMode } from '../types';
+import {
+  AiQuestionSet,
+  Conversation,
+  ExamDocument,
+  PomodoroSettings,
+  Question,
+  StudyStats,
+  ThemeMode,
+} from '../types';
 
 const STORAGE_KEY = 'treinai_supabase_config';
 
@@ -68,6 +76,7 @@ export interface CloudUserData {
   conversations: Conversation[];
   exams: ExamDocument[];
   dbQuestions: Question[];
+  aiSets: AiQuestionSet[];
   studyStats: StudyStats;
 }
 
@@ -97,11 +106,21 @@ export async function signOutFromSupabase(): Promise<void> {
 export async function fetchCloudUserData(userId: string): Promise<CloudUserData | null> {
   const client = getSupabaseClient();
   if (!client) return null;
-  const { data, error } = await client
+  let { data, error } = await client
     .from('user_data')
-    .select('theme, pomodoro_settings, conversations, exams, db_questions, study_stats')
+    .select('theme, pomodoro_settings, conversations, exams, db_questions, ai_sets, study_stats')
     .eq('user_id', userId)
     .maybeSingle();
+
+  if (error && String(error.message || '').includes('ai_sets')) {
+    const fallback = await client
+      .from('user_data')
+      .select('theme, pomodoro_settings, conversations, exams, db_questions, study_stats')
+      .eq('user_id', userId)
+      .maybeSingle();
+    data = fallback.data ? { ...fallback.data, ai_sets: [] } : null;
+    error = fallback.error;
+  }
 
   if (error) throw error;
   if (!data) return null;
@@ -112,6 +131,7 @@ export async function fetchCloudUserData(userId: string): Promise<CloudUserData 
     conversations: (data.conversations as Conversation[]) ?? [],
     exams: (data.exams as ExamDocument[]) ?? [],
     dbQuestions: (data.db_questions as Question[]) ?? [],
+    aiSets: (data.ai_sets as AiQuestionSet[]) ?? [],
     studyStats: data.study_stats as StudyStats,
   };
 }
@@ -119,19 +139,26 @@ export async function fetchCloudUserData(userId: string): Promise<CloudUserData 
 export async function saveCloudUserData(userId: string, payload: CloudUserData): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
-  const { error } = await client.from('user_data').upsert(
-    {
-      user_id: userId,
-      theme: payload.theme,
-      pomodoro_settings: payload.pomodoroSettings,
-      conversations: payload.conversations,
-      exams: payload.exams,
-      db_questions: payload.dbQuestions,
-      study_stats: payload.studyStats,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'user_id' }
-  );
+  const baseRow = {
+    user_id: userId,
+    theme: payload.theme,
+    pomodoro_settings: payload.pomodoroSettings,
+    conversations: payload.conversations,
+    exams: payload.exams,
+    db_questions: payload.dbQuestions,
+    study_stats: payload.studyStats,
+    updated_at: new Date().toISOString(),
+  };
+
+  const { error } = await client
+    .from('user_data')
+    .upsert({ ...baseRow, ai_sets: payload.aiSets }, { onConflict: 'user_id' });
+
+  if (error && String(error.message || '').includes('ai_sets')) {
+    const fallback = await client.from('user_data').upsert(baseRow, { onConflict: 'user_id' });
+    if (fallback.error) throw fallback.error;
+    return;
+  }
   if (error) throw error;
 }
 

@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AiQuestionSet,
   AISettings,
   ChatMessage,
   Conversation,
@@ -138,7 +139,13 @@ export function App() {
   const [dbAiPrompt, setDbAiPrompt] = useState<string>(() =>
     loadStorage('treinai_db_ai_prompt', '')
   );
-  const [aiQuestions, setAiQuestions] = useState<Question[]>([]);
+  const [aiSets, setAiSets] = useState<AiQuestionSet[]>(() =>
+    loadStorage('treinai_ai_sets', [])
+  );
+  const [activeAiSetId, setActiveAiSetId] = useState<string | null>(() => {
+    const saved = loadStorage<AiQuestionSet[]>('treinai_ai_sets', []);
+    return saved[0]?.id ?? null;
+  });
 
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -270,6 +277,7 @@ export function App() {
       conversations,
       exams,
       dbQuestions,
+      aiSets,
       studyStats,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -313,6 +321,11 @@ export function App() {
       }
       if (Array.isArray(data.exams)) setExams(data.exams as ExamDocument[]);
       if (Array.isArray(data.dbQuestions)) setDbQuestions(data.dbQuestions as Question[]);
+      if (Array.isArray(data.aiSets)) {
+        const sets = data.aiSets as AiQuestionSet[];
+        setAiSets(sets);
+        setActiveAiSetId(sets[0]?.id ?? null);
+      }
       if (data.studyStats && typeof data.studyStats === 'object') {
         setStudyStats({ ...EMPTY_STATS, ...(data.studyStats as Partial<StudyStats>) });
       }
@@ -351,6 +364,10 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('treinai_db_ai_prompt', JSON.stringify(dbAiPrompt));
   }, [dbAiPrompt]);
+
+  useEffect(() => {
+    localStorage.setItem('treinai_ai_sets', JSON.stringify(aiSets));
+  }, [aiSets]);
 
   // Listen to Supabase Auth state
   useEffect(() => {
@@ -391,6 +408,10 @@ export function App() {
           }
           if (Array.isArray(cloud.exams)) setExams(cloud.exams);
           if (Array.isArray(cloud.dbQuestions)) setDbQuestions(cloud.dbQuestions);
+          if (Array.isArray(cloud.aiSets)) {
+            setAiSets(cloud.aiSets);
+            setActiveAiSetId(cloud.aiSets[0]?.id ?? null);
+          }
           if (cloud.studyStats) setStudyStats({ ...EMPTY_STATS, ...cloud.studyStats });
           cloudHydratedRef.current = true;
           setSyncStatus('synced');
@@ -401,6 +422,7 @@ export function App() {
             conversations,
             exams,
             dbQuestions,
+            aiSets,
             studyStats,
           });
           if (!cancelled) {
@@ -437,6 +459,7 @@ export function App() {
         conversations,
         exams,
         dbQuestions,
+        aiSets,
         studyStats,
       })
         .then(() => setSyncStatus('synced'))
@@ -444,7 +467,7 @@ export function App() {
     }, 1000);
 
     return () => window.clearTimeout(timer);
-  }, [authUser, theme, pomodoroSettings, conversations, exams, dbQuestions, studyStats]);
+  }, [authUser, theme, pomodoroSettings, conversations, exams, dbQuestions, aiSets, studyStats]);
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
@@ -486,6 +509,7 @@ export function App() {
         conversations,
         exams,
         dbQuestions,
+        aiSets,
         studyStats,
       });
       cloudHydratedRef.current = true;
@@ -579,6 +603,42 @@ export function App() {
   const handleDeleteExam = (examId: string) => {
     setExams((prev) => prev.filter((e) => e.id !== examId));
     setDbQuestions((prev) => prev.filter((q) => q.examId !== examId));
+  };
+
+  const handleAddAiSet = (newSet: AiQuestionSet) => {
+    setAiSets((prev) => [newSet, ...prev]);
+    setActiveAiSetId(newSet.id);
+  };
+
+  const handleUpdateAiSet = (id: string, updater: (prev: AiQuestionSet) => AiQuestionSet) => {
+    setAiSets((prev) => prev.map((s) => (s.id === id ? updater(s) : s)));
+  };
+
+  const handleDeleteAiSet = (id: string) => {
+    setAiSets((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      if (activeAiSetId === id) {
+        setActiveAiSetId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  };
+
+  const handleReorderAiSets = (fromId: string, toId: string) => {
+    setAiSets((prev) => {
+      const fromIndex = prev.findIndex((s) => s.id === fromId);
+      const toIndex = prev.findIndex((s) => s.id === toId);
+      if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIndex, 1);
+      copy.splice(toIndex, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleClearAiSets = () => {
+    setAiSets([]);
+    setActiveAiSetId(null);
   };
 
   const handleCloseApp = () => {
@@ -840,8 +900,14 @@ export function App() {
               onChangeDbAiPrompt={setDbAiPrompt}
               dbQuestions={dbQuestions}
               exams={exams}
-              aiQuestions={aiQuestions}
-              onSetAiQuestions={setAiQuestions}
+              aiSets={aiSets}
+              activeAiSetId={activeAiSetId}
+              onSelectAiSet={setActiveAiSetId}
+              onAddAiSet={handleAddAiSet}
+              onUpdateAiSet={handleUpdateAiSet}
+              onDeleteAiSet={handleDeleteAiSet}
+              onReorderAiSets={handleReorderAiSets}
+              onClearAiSets={handleClearAiSets}
               onGoToDatabase={() => setActiveTab('database')}
               onGoToOptions={() => setActiveTab('options')}
               onRecordAnswer={handleRecordAnswer}
@@ -856,8 +922,14 @@ export function App() {
               onChangeDbAiPrompt={setDbAiPrompt}
               dbQuestions={dbQuestions}
               exams={exams}
-              aiQuestions={aiQuestions}
-              onSetAiQuestions={setAiQuestions}
+              aiSets={aiSets}
+              activeAiSetId={activeAiSetId}
+              onSelectAiSet={setActiveAiSetId}
+              onAddAiSet={handleAddAiSet}
+              onUpdateAiSet={handleUpdateAiSet}
+              onDeleteAiSet={handleDeleteAiSet}
+              onReorderAiSets={handleReorderAiSets}
+              onClearAiSets={handleClearAiSets}
               onGoToDatabase={() => setActiveTab('database')}
               onGoToOptions={() => setActiveTab('options')}
               onRecordAnswer={handleRecordAnswer}

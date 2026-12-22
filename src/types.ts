@@ -75,3 +75,15 @@ export interface StudyStats {
   wrongQuestions: WrongQuestionEntry[];
   activityByDate: Record<string, DailyStudyActivity>;
 }
+
+export interface AiQuestionSet {
+  id: string;
+  title: string;
+  topic: string;
+  difficulty: 'Fácil' | 'Médio' | 'Difícil';
+  createdAt: number;
+  questions: Question[];
+  answers?: Record<string, 'A' | 'B' | 'C' | 'D' | 'E'>;
+  revealed?: Record<string, boolean>;
+  eliminated?: Record<string, Record<string, boolean>>;
+}

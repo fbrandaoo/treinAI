@@ -1,6 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, ChevronLeft, ChevronRight, Loader2, RotateCcw, Scissors, Sparkles, XCircle } from 'lucide-react';
-import { AISettings, ExamDocument, Question } from '../types';
+import {
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  GripVertical,
+  Loader2,
+  Pencil,
+  RotateCcw,
+  Scissors,
+  Sparkles,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { AiQuestionSet, AISettings, ExamDocument, Question } from '../types';
 import { generateQuestionsWithAI } from '../services/aiService';
 
 interface PracticeViewProps {
@@ -10,8 +24,14 @@ interface PracticeViewProps {
   onChangeDbAiPrompt: (next: string) => void;
   dbQuestions: Question[];
   exams: ExamDocument[];
-  aiQuestions: Question[];
-  onSetAiQuestions: (next: Question[]) => void;
+  aiSets: AiQuestionSet[];
+  activeAiSetId: string | null;
+  onSelectAiSet: (id: string | null) => void;
+  onAddAiSet: (set: AiQuestionSet) => void;
+  onUpdateAiSet: (id: string, updater: (prev: AiQuestionSet) => AiQuestionSet) => void;
+  onDeleteAiSet: (id: string) => void;
+  onReorderAiSets: (fromId: string, toId: string) => void;
+  onClearAiSets: () => void;
   onGoToDatabase: () => void;
   onGoToOptions: () => void;
   onRecordAnswer: (
@@ -28,8 +48,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   onChangeDbAiPrompt,
   dbQuestions,
   exams,
-  aiQuestions,
-  onSetAiQuestions,
+  aiSets,
+  activeAiSetId,
+  onSelectAiSet,
+  onAddAiSet,
+  onUpdateAiSet,
+  onDeleteAiSet,
+  onReorderAiSets,
+  onClearAiSets,
   onGoToDatabase,
   onGoToOptions,
   onRecordAnswer,
@@ -47,6 +73,21 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
 
+  // Right-side saved AI lists UI state
+  const [editingSetId, setEditingSetId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
+  const [draggedSetId, setDraggedSetId] = useState<string | null>(null);
+  const [dragOverSetId, setDragOverSetId] = useState<string | null>(null);
+
+  const activeAiSet = useMemo(() => {
+    if (mode !== 'ai') return null;
+    return aiSets.find((s) => s.id === activeAiSetId) ?? null;
+  }, [mode, aiSets, activeAiSetId]);
+
+  const effectiveAnswers = mode === 'ai' ? (activeAiSet?.answers ?? {}) : answers;
+  const effectiveRevealed = mode === 'ai' ? (activeAiSet?.revealed ?? {}) : revealed;
+  const effectiveEliminated = mode === 'ai' ? (activeAiSet?.eliminated ?? {}) : eliminated;
+
   const activeQuestions = useMemo(() => {
     if (mode === 'database') {
       // Strictly only questions from previously added exams (never AI-generated)
@@ -54,8 +95,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       if (selectedExamId === 'all') return onlyDb;
       return onlyDb.filter((q) => q.examId === selectedExamId);
     }
-    return aiQuestions;
-  }, [mode, dbQuestions, selectedExamId, aiQuestions]);
+    return activeAiSet?.questions ?? [];
+  }, [mode, dbQuestions, selectedExamId, activeAiSet]);
 
   const safeIndex = Math.min(currentIndex, Math.max(0, activeQuestions.length - 1));
   const currentQuestion = activeQuestions[safeIndex];
@@ -64,13 +105,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     let correct = 0;
     let answered = 0;
     for (const q of activeQuestions) {
-      if (revealed[q.id] && answers[q.id]) {
+      if (effectiveRevealed[q.id] && effectiveAnswers[q.id]) {
         answered++;
-        if (answers[q.id] === q.correctLetter) correct++;
+        if (effectiveAnswers[q.id] === q.correctLetter) correct++;
       }
     }
     return { correct, answered };
-  }, [activeQuestions, answers, revealed]);
+  }, [activeQuestions, effectiveAnswers, effectiveRevealed]);
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,12 +121,22 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     setGenerating(true);
     setGenError(null);
     try {
-      const generated = await generateQuestionsWithAI(aiSettings, topic.trim(), finalCount, difficulty);
-      onSetAiQuestions(generated);
+      const cleanTopic = topic.trim();
+      const generated = await generateQuestionsWithAI(aiSettings, cleanTopic, finalCount, difficulty);
+      const newSet: AiQuestionSet = {
+        id: `ais-${Date.now()}`,
+        title: cleanTopic,
+        topic: cleanTopic,
+        difficulty,
+        createdAt: Date.now(),
+        questions: generated,
+        answers: {},
+        revealed: {},
+        eliminated: {},
+      };
+      onAddAiSet(newSet);
+      setTopic('');
       setCurrentIndex(0);
-      setAnswers({});
-      setRevealed({});
-      setEliminated({});
     } catch (err) {
       setGenError(err instanceof Error ? err.message : 'Erro ao gerar questões.');
     } finally {
@@ -94,18 +145,36 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   };
 
   const handleResetAiQuestions = () => {
-    onSetAiQuestions([]);
+    onClearAiSets();
     setCurrentIndex(0);
-    setAnswers({});
-    setRevealed({});
-    setEliminated({});
     setGenError(null);
   };
 
   const handleToggleEliminate = (letter: 'A' | 'B' | 'C' | 'D' | 'E') => {
     if (!currentQuestion) return;
     const qId = currentQuestion.id;
-    const nextEliminated = !eliminated[qId]?.[letter];
+    const nextEliminated = !effectiveEliminated[qId]?.[letter];
+
+    if (mode === 'ai' && activeAiSet) {
+      onUpdateAiSet(activeAiSet.id, (prev) => {
+        const prevElim = prev.eliminated ?? {};
+        const prevAns = { ...(prev.answers ?? {}) };
+        const prevRev = prev.revealed ?? {};
+        if (nextEliminated && prevAns[qId] === letter && !prevRev[qId]) {
+          delete prevAns[qId];
+        }
+        return {
+          ...prev,
+          answers: prevAns,
+          eliminated: {
+            ...prevElim,
+            [qId]: { ...prevElim[qId], [letter]: nextEliminated },
+          },
+        };
+      });
+      return;
+    }
+
     setEliminated((prev) => ({
       ...prev,
       [qId]: {
@@ -123,21 +192,61 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   };
 
   const handleSelectOption = (letter: 'A' | 'B' | 'C' | 'D' | 'E') => {
-    if (!currentQuestion || revealed[currentQuestion.id] || eliminated[currentQuestion.id]?.[letter]) return;
+    if (
+      !currentQuestion ||
+      effectiveRevealed[currentQuestion.id] ||
+      effectiveEliminated[currentQuestion.id]?.[letter]
+    ) {
+      return;
+    }
+
+    if (mode === 'ai' && activeAiSet) {
+      onUpdateAiSet(activeAiSet.id, (prev) => ({
+        ...prev,
+        answers: { ...(prev.answers ?? {}), [currentQuestion.id]: letter },
+      }));
+      return;
+    }
+
     setAnswers((prev) => ({ ...prev, [currentQuestion.id]: letter }));
   };
 
   const handleCheckAnswer = () => {
-    if (!currentQuestion || !answers[currentQuestion.id] || revealed[currentQuestion.id]) return;
-    const selectedLetter = answers[currentQuestion.id];
+    if (
+      !currentQuestion ||
+      !effectiveAnswers[currentQuestion.id] ||
+      effectiveRevealed[currentQuestion.id]
+    ) {
+      return;
+    }
+    const selectedLetter = effectiveAnswers[currentQuestion.id];
     const isCorrect = selectedLetter === currentQuestion.correctLetter;
-    setRevealed((prev) => ({ ...prev, [currentQuestion.id]: true }));
+
+    if (mode === 'ai' && activeAiSet) {
+      onUpdateAiSet(activeAiSet.id, (prev) => ({
+        ...prev,
+        revealed: { ...(prev.revealed ?? {}), [currentQuestion.id]: true },
+      }));
+    } else {
+      setRevealed((prev) => ({ ...prev, [currentQuestion.id]: true }));
+    }
+
     onRecordAnswer(currentQuestion, selectedLetter, isCorrect);
+  };
+
+  const handleSaveRename = (id: string) => {
+    const trimmed = editingTitle.trim();
+    if (trimmed) {
+      onUpdateAiSet(id, (prev) => ({ ...prev, title: trimmed }));
+    }
+    setEditingSetId(null);
+    setEditingTitle('');
   };
 
   return (
     <div className="h-full overflow-y-auto px-8 pb-8 pt-2 select-text">
-      <div className="max-w-3xl space-y-5">
+      <div className={mode === 'ai' ? 'max-w-6xl flex flex-col lg:flex-row gap-6 items-start' : 'max-w-3xl space-y-5'}>
+        <div className={mode === 'ai' ? 'flex-1 min-w-0 w-full max-w-3xl space-y-5' : 'space-y-5'}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-lg font-semibold text-[var(--text-primary)]">
@@ -275,8 +384,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               <button
                 type="button"
                 onClick={handleResetAiQuestions}
-                disabled={generating || aiQuestions.length === 0}
-                title="Limpar todas as questões geradas por IA"
+                disabled={generating || aiSets.length === 0}
+                title="Limpar todas as listas geradas por IA"
                 className="px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <RotateCcw size={14} />
@@ -343,10 +452,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
             <div className="space-y-2.5">
               {currentQuestion.alternatives.map((alt) => {
-                const selected = answers[currentQuestion.id] === alt.letter;
-                const isRevealed = revealed[currentQuestion.id];
+                const selected = effectiveAnswers[currentQuestion.id] === alt.letter;
+                const isRevealed = effectiveRevealed[currentQuestion.id];
                 const isCorrect = alt.letter === currentQuestion.correctLetter;
-                const isEliminated = Boolean(eliminated[currentQuestion.id]?.[alt.letter]);
+                const isEliminated = Boolean(effectiveEliminated[currentQuestion.id]?.[alt.letter]);
 
                 let borderStyle = 'var(--border-subtle)';
                 let bgStyle = 'var(--bg-surface)';
@@ -411,7 +520,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               })}
             </div>
 
-            {revealed[currentQuestion.id] && currentQuestion.explanation && (
+            {effectiveRevealed[currentQuestion.id] && currentQuestion.explanation && (
               <div className="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] leading-relaxed">
                 <strong className="text-[var(--text-primary)]">Explicação: </strong>
                 {currentQuestion.explanation}
@@ -438,10 +547,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 </button>
               </div>
 
-              {!revealed[currentQuestion.id] ? (
+              {!effectiveRevealed[currentQuestion.id] ? (
                 <button
                   type="button"
-                  disabled={!answers[currentQuestion.id]}
+                  disabled={!effectiveAnswers[currentQuestion.id]}
                   onClick={handleCheckAnswer}
                   className="px-5 py-2 rounded-xl text-xs font-medium text-white cursor-pointer bg-[var(--accent-blue)] hover:bg-[var(--accent-blue-hover)] transition-colors disabled:opacity-40"
                 >
@@ -460,6 +569,167 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               )}
             </div>
           </div>
+        )}
+        </div>
+
+        {mode === 'ai' && (
+          <aside
+            className="w-full lg:w-72 shrink-0 rounded-2xl p-4 border space-y-3"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Listas geradas ({aiSets.length})
+              </h2>
+              {aiSets.length > 0 && (
+                <span className="text-[10px] text-[var(--text-muted)]">Arraste para ordenar</span>
+              )}
+            </div>
+
+            {aiSets.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-3 text-center">
+                Suas listas de questões geradas aparecerão aqui salvas automaticamente.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-[65vh] overflow-y-auto pr-0.5">
+                {aiSets.map((set) => {
+                  const isActive = set.id === activeAiSet?.id;
+                  const isEditing = editingSetId === set.id;
+                  const isDragOver = dragOverSetId === set.id && draggedSetId !== set.id;
+                  const answeredCount = set.questions.filter(
+                    (q) => set.revealed?.[q.id]
+                  ).length;
+
+                  return (
+                    <div
+                      key={set.id}
+                      draggable={!isEditing}
+                      onDragStart={() => setDraggedSetId(set.id)}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (draggedSetId && draggedSetId !== set.id) {
+                          setDragOverSetId(set.id);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverSetId === set.id) setDragOverSetId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (draggedSetId && draggedSetId !== set.id) {
+                          onReorderAiSets(draggedSetId, set.id);
+                        }
+                        setDraggedSetId(null);
+                        setDragOverSetId(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedSetId(null);
+                        setDragOverSetId(null);
+                      }}
+                      onClick={() => {
+                        if (!isEditing) {
+                          onSelectAiSet(set.id);
+                          setCurrentIndex(0);
+                        }
+                      }}
+                      className={`group rounded-xl p-2.5 border transition-colors cursor-pointer ${
+                        isDragOver
+                          ? 'border-[var(--accent-blue)] bg-[var(--bg-elevated-hover)]'
+                          : isActive
+                            ? 'border-[var(--accent-blue)] bg-[var(--bg-surface)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated-hover)]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <span
+                          title="Arrastar para reordenar"
+                          className="pt-0.5 text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+                        >
+                          <GripVertical size={14} />
+                        </span>
+
+                        <div className="flex-1 min-w-0">
+                          {isEditing ? (
+                            <div
+                              className="flex items-center gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="text"
+                                autoFocus
+                                value={editingTitle}
+                                onChange={(e) => setEditingTitle(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleSaveRename(set.id);
+                                  if (e.key === 'Escape') setEditingSetId(null);
+                                }}
+                                className="w-full px-2 py-1 rounded-lg text-xs bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--accent-blue)] outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveRename(set.id)}
+                                title="Salvar nome"
+                                className="p-1 rounded text-emerald-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                              >
+                                <Check size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingSetId(null)}
+                                title="Cancelar"
+                                className="p-1 rounded text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                {set.title}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                                {answeredCount}/{set.questions.length} respondidas • {set.difficulty}
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {!isEditing && (
+                          <div
+                            className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSetId(set.id);
+                                setEditingTitle(set.title);
+                              }}
+                              title="Editar nome"
+                              className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                            >
+                              <Pencil size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteAiSet(set.id)}
+                              title="Excluir lista"
+                              className="p-1 rounded-lg text-[var(--text-muted)] hover:text-red-400 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </aside>
         )}
       </div>
     </div>

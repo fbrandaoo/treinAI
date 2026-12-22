@@ -7,6 +7,7 @@ create table if not exists public.user_data (
   conversations jsonb not null default '[]'::jsonb,
   exams jsonb not null default '[]'::jsonb,
   db_questions jsonb not null default '[]'::jsonb,
+  ai_sets jsonb not null default '[]'::jsonb,
   study_stats jsonb not null default '{"totalAnswered": 0, "totalCorrect": 0, "totalWrong": 0, "totalStudySeconds": 0, "wrongQuestions": [], "activityByDate": {}}'::jsonb,
   updated_at timestamptz not null default now()
 );
