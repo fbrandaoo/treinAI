@@ -17,7 +17,8 @@ interface RawModelMessage {
 
 async function callAIProvider(
   settings: AISettings,
-  messages: RawModelMessage[]
+  messages: RawModelMessage[],
+  jsonMode = false
 ): Promise<string> {
   const apiKey = settings.apiKey.trim();
   if (!apiKey) {
@@ -38,6 +39,9 @@ async function callAIProvider(
     const body: Record<string, unknown> = { contents };
     if (systemMsg) {
       body.systemInstruction = { parts: [{ text: systemMsg }] };
+    }
+    if (jsonMode) {
+      body.generationConfig = { responseMimeType: 'application/json' };
     }
 
     const res = await fetch(
@@ -143,10 +147,62 @@ function extractJsonArray(raw: string): unknown[] {
     .trim();
   const start = cleaned.indexOf('[');
   const end = cleaned.lastIndexOf(']');
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error('A IA não retornou um JSON válido de questões.');
+  const candidate = start !== -1 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+
+  try {
+    const parsed = JSON.parse(candidate);
+    if (Array.isArray(parsed)) return parsed;
+  } catch {
+    // Fallback: remove trailing commas before ] or }
+    const noTrailingCommas = candidate.replace(/,\s*([\]}])/g, '$1');
+    try {
+      const parsed = JSON.parse(noTrailingCommas);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // Fallback: recover individual complete JSON objects from a partially malformed/truncated array
+      const recovered: unknown[] = [];
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      let objStart = -1;
+
+      for (let i = 0; i < noTrailingCommas.length; i++) {
+        const ch = noTrailingCommas[i];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\' && inString) {
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inString = !inString;
+          continue;
+        }
+        if (inString) continue;
+
+        if (ch === '{') {
+          if (depth === 0) objStart = i;
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+          if (depth === 0 && objStart !== -1) {
+            try {
+              recovered.push(JSON.parse(noTrailingCommas.slice(objStart, i + 1)));
+            } catch {
+              // skip malformed object
+            }
+            objStart = -1;
+          }
+        }
+      }
+
+      if (recovered.length > 0) return recovered;
+    }
   }
-  return JSON.parse(cleaned.slice(start, end + 1));
+
+  throw new Error('A IA não retornou um JSON válido de questões. Tente gerar novamente.');
 }
 
 function normalizeQuestionList(
@@ -248,10 +304,14 @@ ${examText.slice(0, 28000)}
 TEXTO DO GABARITO:
 ${answerKeyText ? answerKeyText.slice(0, 6000) : 'Não fornecido (identifique ou infira a resposta correta com base no conteúdo).'}`;
 
-  const raw = await callAIProvider(settings, [
-    { role: 'system', content: 'Responda apenas com JSON válido.' },
-    { role: 'user', content: prompt },
-  ]);
+  const raw = await callAIProvider(
+    settings,
+    [
+      { role: 'system', content: 'Responda apenas com JSON válido.' },
+      { role: 'user', content: prompt },
+    ],
+    true
+  );
 
   const parsed = extractJsonArray(raw);
   return normalizeQuestionList(parsed, 'database', { examId, examName });
@@ -264,9 +324,22 @@ export async function generateQuestionsWithAI(
   difficulty: 'Fácil' | 'Médio' | 'Difícil'
 ): Promise<Question[]> {
   const behavior = settings.systemPrompt.trim() || DEFAULT_SYSTEM_PROMPT;
-  const prompt = `Gere ${count} questões inéditas de múltipla escolha sobre o tema: "${topic}".
-Nível de dificuldade: ${difficulty}.
+  const batchSize = 10;
+  const allQuestions: Question[] = [];
+  let remaining = count;
+  let batchIndex = 0;
+
+  while (remaining > 0) {
+    const currentCount = Math.min(batchSize, remaining);
+    const avoidNote =
+      allQuestions.length > 0
+        ? `\nEvite repetir os mesmos enunciados já gerados (lote ${batchIndex + 1}).`
+        : '';
+
+    const prompt = `Gere ${currentCount} questões inéditas de múltipla escolha sobre o tema: "${topic}".
+Nível de dificuldade: ${difficulty}.${avoidNote}
 Cada questão deve ter enunciado claro e exatamente 5 alternativas (A, B, C, D, E), com apenas 1 alternativa correta e uma breve explicação.
+Importante: escape corretamente quaisquer aspas duplas dentro dos textos para manter o JSON válido.
 
 Retorne EXCLUSIVAMENTE um array JSON válido neste formato:
 [
@@ -284,11 +357,24 @@ Retorne EXCLUSIVAMENTE um array JSON válido neste formato:
   }
 ]`;
 
-  const raw = await callAIProvider(settings, [
-    { role: 'system', content: `${behavior}\nResponda apenas com JSON válido.` },
-    { role: 'user', content: prompt },
-  ]);
+    const raw = await callAIProvider(
+      settings,
+      [
+        { role: 'system', content: `${behavior}\nResponda apenas com JSON válido.` },
+        { role: 'user', content: prompt },
+      ],
+      true
+    );
 
-  const parsed = extractJsonArray(raw);
-  return normalizeQuestionList(parsed, 'ai', { topic });
+    const parsed = extractJsonArray(raw);
+    const normalized = normalizeQuestionList(parsed, 'ai', { topic }).map((q, idx) => ({
+      ...q,
+      id: `ai-${Date.now()}-${batchIndex}-${idx}`,
+    }));
+    allQuestions.push(...normalized);
+    remaining -= currentCount;
+    batchIndex++;
+  }
+
+  return allQuestions.slice(0, count);
 }
