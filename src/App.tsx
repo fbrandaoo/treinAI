@@ -389,13 +389,14 @@ export function App() {
   }, [supabaseReady]);
 
   // Hydrate from cloud on sign-in (or upload local data if cloud is empty)
+  const authUserId = authUser?.id ?? null;
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUserId) return;
     let cancelled = false;
     setSyncStatus('syncing');
     setAuthError(null);
 
-    fetchCloudUserData(authUser.id)
+    fetchCloudUserData(authUserId)
       .then(async (cloud) => {
         if (cancelled) return;
         if (cloud) {
@@ -408,15 +409,18 @@ export function App() {
           }
           if (Array.isArray(cloud.exams)) setExams(cloud.exams);
           if (Array.isArray(cloud.dbQuestions)) setDbQuestions(cloud.dbQuestions);
-          if (Array.isArray(cloud.aiSets)) {
-            setAiSets(cloud.aiSets);
-            setActiveAiSetId(cloud.aiSets[0]?.id ?? null);
+          if (Array.isArray(cloud.aiSets) && cloud.aiSets.length > 0) {
+            setAiSets((prevLocal) => {
+              const cloudIds = new Set(cloud.aiSets!.map((s) => s.id));
+              return [...cloud.aiSets!, ...prevLocal.filter((s) => !cloudIds.has(s.id))];
+            });
+            setActiveAiSetId((prevId) => prevId ?? cloud.aiSets![0]?.id ?? null);
           }
           if (cloud.studyStats) setStudyStats({ ...EMPTY_STATS, ...cloud.studyStats });
           cloudHydratedRef.current = true;
           setSyncStatus('synced');
         } else {
-          await saveCloudUserData(authUser.id, {
+          await saveCloudUserData(authUserId, {
             theme,
             pomodoroSettings,
             conversations,
@@ -441,7 +445,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [authUser]);
+  }, [authUserId]);
 
   // Debounced auto-sync to Supabase when signed in
   useEffect(() => {

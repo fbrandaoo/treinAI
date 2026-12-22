@@ -76,7 +76,7 @@ export interface CloudUserData {
   conversations: Conversation[];
   exams: ExamDocument[];
   dbQuestions: Question[];
-  aiSets: AiQuestionSet[];
+  aiSets?: AiQuestionSet[];
   studyStats: StudyStats;
 }
 
@@ -106,6 +106,7 @@ export async function signOutFromSupabase(): Promise<void> {
 export async function fetchCloudUserData(userId: string): Promise<CloudUserData | null> {
   const client = getSupabaseClient();
   if (!client) return null;
+  let hasAiSetsColumn = true;
   let { data, error } = await client
     .from('user_data')
     .select('theme, pomodoro_settings, conversations, exams, db_questions, ai_sets, study_stats')
@@ -113,12 +114,13 @@ export async function fetchCloudUserData(userId: string): Promise<CloudUserData 
     .maybeSingle();
 
   if (error && String(error.message || '').includes('ai_sets')) {
+    hasAiSetsColumn = false;
     const fallback = await client
       .from('user_data')
       .select('theme, pomodoro_settings, conversations, exams, db_questions, study_stats')
       .eq('user_id', userId)
       .maybeSingle();
-    data = fallback.data ? { ...fallback.data, ai_sets: [] } : null;
+    data = fallback.data ? { ...fallback.data, ai_sets: undefined } : null;
     error = fallback.error;
   }
 
@@ -131,7 +133,7 @@ export async function fetchCloudUserData(userId: string): Promise<CloudUserData 
     conversations: (data.conversations as Conversation[]) ?? [],
     exams: (data.exams as ExamDocument[]) ?? [],
     dbQuestions: (data.db_questions as Question[]) ?? [],
-    aiSets: (data.ai_sets as AiQuestionSet[]) ?? [],
+    aiSets: hasAiSetsColumn ? ((data.ai_sets as AiQuestionSet[]) ?? []) : undefined,
     studyStats: data.study_stats as StudyStats,
   };
 }
