@@ -73,6 +73,15 @@ const EMPTY_STATS: StudyStats = {
   activityByDate: {},
 };
 
+function formatErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = String((err as { message?: unknown }).message || '').trim();
+    if (msg) return msg;
+  }
+  return fallback;
+}
+
 function getTodayDateKey(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -403,7 +412,7 @@ export function App() {
       .catch((err) => {
         if (!cancelled) {
           setSyncStatus('error');
-          setAuthError(err instanceof Error ? err.message : 'Erro ao carregar dados da nuvem.');
+          setAuthError(formatErrorMessage(err, 'Erro ao carregar dados da nuvem.'));
         }
       });
 
@@ -469,6 +478,7 @@ export function App() {
   const handleSyncNow = async () => {
     if (!authUser) return;
     setSyncStatus('syncing');
+    setAuthError(null);
     try {
       await saveCloudUserData(authUser.id, {
         theme,
@@ -478,9 +488,11 @@ export function App() {
         dbQuestions,
         studyStats,
       });
+      cloudHydratedRef.current = true;
       setSyncStatus('synced');
-    } catch {
+    } catch (err) {
       setSyncStatus('error');
+      setAuthError(formatErrorMessage(err, 'Erro ao sincronizar dados na nuvem.'));
     }
   };
 
